@@ -1,0 +1,448 @@
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Stats = game:GetService("Stats")
+local TweenService = game:GetService("TweenService")
+
+local plr = Players.LocalPlayer
+local cam = workspace.CurrentCamera
+
+-- Cores (troque ACCENT para mudar a cor do painel)
+local ACCENT = Color3.fromRGB(167, 139, 250)
+local BG     = Color3.fromRGB(15, 12, 29)
+local CARD   = Color3.fromRGB(21, 17, 40)
+local LINE   = Color3.fromRGB(42, 33, 80)
+local FIELD  = Color3.fromRGB(29, 24, 54)
+local TEXT   = Color3.fromRGB(215, 211, 232)
+local MUTED  = Color3.fromRGB(139, 135, 163)
+local GREEN  = Color3.fromRGB(52, 211, 153)
+local RED    = Color3.fromRGB(248, 113, 113)
+
+-- Estado
+local whitelist = {}   -- [UserId] = true
+local selected = nil   -- player selecionado na lista
+local espOn, spyOn = false, false
+local espObjs = {}     -- [Player] = Highlight
+local rows = {}        -- [Player] = linha da lista
+
+-- Helpers
+local function corner(o, r) local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, r or 8) c.Parent = o end
+local function stroke(o)
+	local s = Instance.new("UIStroke")
+	s.Color = LINE
+	s.Parent = o
+	return s
+end
+local function label(parent, txt, size, bold, color)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Text = txt
+	l.TextColor3 = color or TEXT
+	l.TextSize = size or 14
+	l.Font = bold and Enum.Font.GothamMedium or Enum.Font.Gotham
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Parent = parent
+	return l
+end
+
+-- ScreenGui
+local gui = Instance.new("ScreenGui")
+gui.Name = "PainelWhitelist"
+gui.ResetOnSpawn = false
+gui.Parent = plr:WaitForChild("PlayerGui")
+
+-- Pílula FPS / ping
+local pill = Instance.new("Frame")
+pill.Size = UDim2.new(0, 240, 0, 30)
+pill.Position = UDim2.new(0.5, -120, 0, 8)
+pill.BackgroundColor3 = BG
+pill.Parent = gui
+corner(pill, 15) stroke(pill)
+local pillLbl = label(pill, "", 12, true)
+pillLbl.Size = UDim2.new(1, 0, 1, 0)
+pillLbl.TextXAlignment = Enum.TextXAlignment.Center
+
+task.spawn(function()
+	local frames, t = 0, os.clock()
+	RunService.RenderStepped:Connect(function() frames += 1 end)
+	while true do
+		task.wait(0.5)
+		local fps = math.floor(frames / (os.clock() - t))
+		frames, t = 0, os.clock()
+		local ok, ping = pcall(function() return math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
+		pillLbl.Text = ("Painel   |   %d FPS   |   %d ms"):format(fps, ok and ping or 0)
+	end
+end)
+
+-- Janela
+local win = Instance.new("Frame")
+win.Size = UDim2.new(0, 520, 0, 460)
+win.Position = UDim2.new(0.5, -260, 0.5, -230)
+win.BackgroundColor3 = BG
+win.Active = true
+win.Draggable = true
+win.Parent = gui
+corner(win, 16) stroke(win)
+
+-- Sidebar
+local side = Instance.new("Frame")
+side.Size = UDim2.new(0, 130, 1, 0)
+side.BackgroundTransparency = 1
+side.Parent = win
+local sideLine = Instance.new("Frame")
+sideLine.Size = UDim2.new(0, 1, 1, 0)
+sideLine.Position = UDim2.new(1, 0, 0, 0)
+sideLine.BackgroundColor3 = LINE
+sideLine.BorderSizePixel = 0
+sideLine.Parent = side
+
+local logo = Instance.new("Frame")
+logo.Size = UDim2.new(0, 28, 0, 28)
+logo.Position = UDim2.new(0, 14, 0, 14)
+logo.BackgroundColor3 = ACCENT
+logo.Parent = side
+corner(logo, 9)
+local logoTxt = label(logo, "P", 15, true, Color3.new(1, 1, 1))
+logoTxt.Size = UDim2.new(1, 0, 1, 0)
+logoTxt.TextXAlignment = Enum.TextXAlignment.Center
+local logoName = label(side, "Painel", 14, true)
+logoName.Position = UDim2.new(0, 49, 0, 14)
+logoName.Size = UDim2.new(1, -55, 0, 28)
+
+local tab = Instance.new("Frame")
+tab.Size = UDim2.new(1, -20, 0, 34)
+tab.Position = UDim2.new(0, 10, 0, 58)
+tab.BackgroundColor3 = ACCENT
+tab.BackgroundTransparency = 0.82
+tab.Parent = side
+corner(tab, 10)
+local tabLbl = label(tab, "Whitelist", 13, true, ACCENT)
+tabLbl.Position = UDim2.new(0, 12, 0, 0)
+tabLbl.Size = UDim2.new(1, -12, 1, 0)
+
+-- Status
+local status = label(side, "Pronto", 11, false, MUTED)
+status.Position = UDim2.new(0, 14, 1, -92)
+status.Size = UDim2.new(1, -24, 0, 36)
+status.TextWrapped = true
+status.TextYAlignment = Enum.TextYAlignment.Bottom
+local function setStatus(t) status.Text = t end
+
+-- Rodapé com seu nick
+local foot = Instance.new("Frame")
+foot.Size = UDim2.new(1, -20, 0, 36)
+foot.Position = UDim2.new(0, 10, 1, -46)
+foot.BackgroundColor3 = CARD
+foot.Parent = side
+corner(foot, 10) stroke(foot)
+local footLbl = label(foot, plr.Name, 12, false, MUTED)
+footLbl.Position = UDim2.new(0, 10, 0, 0)
+footLbl.Size = UDim2.new(1, -20, 1, 0)
+footLbl.TextTruncate = Enum.TextTruncate.AtEnd
+
+-- Conteúdo
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, -150, 1, -28)
+content.Position = UDim2.new(0, 140, 0, 14)
+content.BackgroundTransparency = 1
+content.Parent = win
+
+local search = Instance.new("TextBox")
+search.Size = UDim2.new(1, 0, 0, 34)
+search.BackgroundColor3 = CARD
+search.PlaceholderText = "Pesquisar nick"
+search.PlaceholderColor3 = MUTED
+search.Text = ""
+search.ClearTextOnFocus = false
+search.TextColor3 = TEXT
+search.TextSize = 13
+search.Font = Enum.Font.Gotham
+search.Parent = content
+corner(search, 12) stroke(search)
+
+-- Card Whitelist
+local card = Instance.new("Frame")
+card.Size = UDim2.new(1, 0, 0, 230)
+card.Position = UDim2.new(0, 0, 0, 44)
+card.BackgroundColor3 = CARD
+card.ClipsDescendants = true
+card.Parent = content
+corner(card, 14) stroke(card)
+
+local hTitle = label(card, "Whitelist", 13, true)
+hTitle.Position = UDim2.new(0, 14, 0, 0)
+hTitle.Size = UDim2.new(0.5, 0, 0, 38)
+local hCount = label(card, "0 players", 12, false, MUTED)
+hCount.Position = UDim2.new(0.5, 0, 0, 0)
+hCount.Size = UDim2.new(0.5, -14, 0, 38)
+hCount.TextXAlignment = Enum.TextXAlignment.Right
+local hLine = Instance.new("Frame")
+hLine.Size = UDim2.new(1, 0, 0, 1)
+hLine.Position = UDim2.new(0, 0, 0, 38)
+hLine.BackgroundColor3 = LINE
+hLine.BorderSizePixel = 0
+hLine.Parent = card
+
+-- >>> ESPAÇO DOS NICKS <<<
+-- Se você já tem um código que lista os players, use esta ScrollingFrame como pai.
+local ListaPlayers = Instance.new("ScrollingFrame")
+ListaPlayers.Name = "ListaPlayers"
+ListaPlayers.Size = UDim2.new(1, -12, 1, -48)
+ListaPlayers.Position = UDim2.new(0, 6, 0, 43)
+ListaPlayers.BackgroundTransparency = 1
+ListaPlayers.BorderSizePixel = 0
+ListaPlayers.ScrollBarThickness = 3
+ListaPlayers.ScrollBarImageColor3 = ACCENT
+ListaPlayers.AutomaticCanvasSize = Enum.AutomaticSize.Y
+ListaPlayers.CanvasSize = UDim2.new()
+ListaPlayers.Parent = card
+local ll = Instance.new("UIListLayout")
+ll.Padding = UDim.new(0, 4)
+ll.SortOrder = Enum.SortOrder.Name
+ll.Parent = ListaPlayers
+
+-- ESP
+local function clearESP(p)
+	if espObjs[p] then espObjs[p]:Destroy() espObjs[p] = nil end
+end
+local function applyESP(p)
+	clearESP(p)
+	if not espOn or p == plr or not p.Character then return end
+	local h = Instance.new("Highlight")
+	h.FillColor = whitelist[p.UserId] and GREEN or RED
+	h.FillTransparency = 0.6
+	h.OutlineColor = Color3.new(1, 1, 1)
+	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	h.Adornee = p.Character
+	h.Parent = p.Character
+	espObjs[p] = h
+end
+local function refreshESP()
+	for _, p in ipairs(Players:GetPlayers()) do applyESP(p) end
+end
+
+-- Lista de players
+local function updateCount()
+	local n = 0
+	for _ in pairs(whitelist) do n += 1 end
+	hCount.Text = n .. " na whitelist"
+end
+
+local function paintRow(p)
+	local r = rows[p]
+	if not r then return end
+	local wl = whitelist[p.UserId]
+	r.btn.Text = wl and "Remover" or "Adicionar"
+	r.btn.BackgroundColor3 = wl and FIELD or ACCENT
+	r.btn.TextColor3 = wl and TEXT or Color3.new(1, 1, 1)
+	r.row.BackgroundColor3 = (selected == p) and LINE or FIELD
+end
+
+local function addRow(p)
+	if p == plr or rows[p] then return end
+	local row = Instance.new("TextButton")
+	row.Name = p.Name
+	row.Size = UDim2.new(1, -6, 0, 40)
+	row.BackgroundColor3 = FIELD
+	row.Text = ""
+	row.AutoButtonColor = false
+	row.Parent = ListaPlayers
+	corner(row, 10)
+
+	local av = Instance.new("ImageLabel")
+	av.Size = UDim2.new(0, 28, 0, 28)
+	av.Position = UDim2.new(0, 8, 0.5, -14)
+	av.BackgroundColor3 = CARD
+	av.Parent = row
+	corner(av, 14)
+	task.spawn(function()
+		local ok, img = pcall(function()
+			return Players:GetUserThumbnailAsync(p.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+		end)
+		if ok then av.Image = img end
+	end)
+
+	local nm = label(row, p.DisplayName .. "  @" .. p.Name, 12)
+	nm.Position = UDim2.new(0, 44, 0, 0)
+	nm.Size = UDim2.new(1, -140, 1, 0)
+	nm.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, 76, 0, 26)
+	btn.Position = UDim2.new(1, -84, 0.5, -13)
+	btn.TextSize = 12
+	btn.Font = Enum.Font.GothamMedium
+	btn.AutoButtonColor = false
+	btn.ZIndex = 2
+	btn.Parent = row
+	corner(btn, 8)
+
+	rows[p] = {row = row, btn = btn}
+	paintRow(p)
+
+	row.MouseButton1Click:Connect(function()
+		local old = selected
+		selected = p
+		if old then paintRow(old) end
+		paintRow(p)
+		setStatus("Selecionado: " .. p.Name)
+	end)
+	btn.MouseButton1Click:Connect(function()
+		if whitelist[p.UserId] then whitelist[p.UserId] = nil else whitelist[p.UserId] = true end
+		paintRow(p)
+		updateCount()
+		applyESP(p)
+		setStatus((whitelist[p.UserId] and "Whitelist + " or "Whitelist - ") .. p.Name)
+	end)
+end
+
+search:GetPropertyChangedSignal("Text"):Connect(function()
+	local q = search.Text:lower()
+	for p, r in pairs(rows) do
+		r.row.Visible = q == "" or p.Name:lower():find(q, 1, true) ~= nil or p.DisplayName:lower():find(q, 1, true) ~= nil
+	end
+end)
+
+-- Card Ações
+local acts = Instance.new("Frame")
+acts.Size = UDim2.new(1, 0, 0, 148)
+acts.Position = UDim2.new(0, 0, 0, 284)
+acts.BackgroundColor3 = CARD
+acts.Parent = content
+corner(acts, 14) stroke(acts)
+local aTitle = label(acts, "Ações", 13, true)
+aTitle.Position = UDim2.new(0, 14, 0, 0)
+aTitle.Size = UDim2.new(1, -28, 0, 38)
+local aLine = Instance.new("Frame")
+aLine.Size = UDim2.new(1, 0, 0, 1)
+aLine.Position = UDim2.new(0, 0, 0, 38)
+aLine.BackgroundColor3 = LINE
+aLine.BorderSizePixel = 0
+aLine.Parent = acts
+
+local function makeToggle(text, y, callback)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -28, 0, 28)
+	row.Position = UDim2.new(0, 14, 0, y)
+	row.BackgroundTransparency = 1
+	row.Parent = acts
+	local l = label(row, text, 13)
+	l.Size = UDim2.new(1, -50, 1, 0)
+
+	local track = Instance.new("TextButton")
+	track.Size = UDim2.new(0, 36, 0, 20)
+	track.Position = UDim2.new(1, -36, 0.5, -10)
+	track.BackgroundColor3 = FIELD
+	track.Text = ""
+	track.AutoButtonColor = false
+	track.Parent = row
+	corner(track, 10)
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.new(0, 14, 0, 14)
+	knob.Position = UDim2.new(0, 3, 0.5, -7)
+	knob.BackgroundColor3 = MUTED
+	knob.Parent = track
+	corner(knob, 7)
+
+	local state = false
+	local ctl = {}
+	function ctl.set(v)
+		state = v
+		TweenService:Create(track, TweenInfo.new(.15), {BackgroundColor3 = v and ACCENT or FIELD}):Play()
+		TweenService:Create(knob, TweenInfo.new(.15), {
+			Position = v and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
+			BackgroundColor3 = v and Color3.new(1, 1, 1) or MUTED
+		}):Play()
+	end
+	track.MouseButton1Click:Connect(function()
+		ctl.set(not state)
+		callback(state)
+	end)
+	return ctl
+end
+
+local espT, spyT
+
+local function stopSpy()
+	spyOn = false
+	local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+	if hum then cam.CameraSubject = hum end
+end
+
+espT = makeToggle("ESP", 46, function(v)
+	espOn = v
+	if v then refreshESP() else for p in pairs(espObjs) do clearESP(p) end end
+	setStatus("ESP " .. (v and "ligado" or "desligado"))
+end)
+
+spyT = makeToggle("Espionar", 78, function(v)
+	if v then
+		local hum = selected and selected.Character and selected.Character:FindFirstChildOfClass("Humanoid")
+		if not hum then
+			spyT.set(false)
+			setStatus("Selecione um player na lista")
+			return
+		end
+		spyOn = true
+		cam.CameraSubject = hum
+		setStatus("Espionando " .. selected.Name)
+	else
+		stopSpy()
+		setStatus("Câmera restaurada")
+	end
+end)
+
+local cancel = Instance.new("TextButton")
+cancel.Size = UDim2.new(1, -28, 0, 30)
+cancel.Position = UDim2.new(0, 14, 0, 110)
+cancel.BackgroundColor3 = FIELD
+cancel.Text = "Cancelar tudo"
+cancel.TextColor3 = TEXT
+cancel.TextSize = 13
+cancel.Font = Enum.Font.GothamMedium
+cancel.AutoButtonColor = false
+cancel.Parent = acts
+corner(cancel, 9)
+cancel.MouseEnter:Connect(function() TweenService:Create(cancel, TweenInfo.new(.15), {BackgroundColor3 = LINE}):Play() end)
+cancel.MouseLeave:Connect(function() TweenService:Create(cancel, TweenInfo.new(.15), {BackgroundColor3 = FIELD}):Play() end)
+cancel.MouseButton1Click:Connect(function()
+	espOn = false
+	for p in pairs(espObjs) do clearESP(p) end
+	stopSpy()
+	espT.set(false)
+	spyT.set(false)
+	setStatus("Tudo cancelado")
+end)
+
+-- Players entrando / saindo
+local function hook(p)
+	p.CharacterAdded:Connect(function()
+		task.wait(0.3)
+		applyESP(p)
+		if spyOn and selected == p then
+			local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+			if hum then cam.CameraSubject = hum end
+		end
+	end)
+end
+for _, p in ipairs(Players:GetPlayers()) do addRow(p) hook(p) end
+Players.PlayerAdded:Connect(function(p) addRow(p) hook(p) end)
+Players.PlayerRemoving:Connect(function(p)
+	clearESP(p)
+	if rows[p] then rows[p].row:Destroy() rows[p] = nil end
+	if selected == p then
+		selected = nil
+		if spyOn then
+			stopSpy()
+			spyT.set(false)
+			setStatus("Player saiu, câmera restaurada")
+		end
+	end
+end)
+updateCount()
+
+-- Insert abre/fecha
+UIS.InputBegan:Connect(function(i, gp)
+	if gp then return end
+	if i.KeyCode == Enum.KeyCode.Insert then win.Visible = not win.Visible end
+end)
